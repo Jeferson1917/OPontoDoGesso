@@ -1,11 +1,12 @@
 import { Trash2 } from 'lucide-react';
 import type { RoomInput, RoomServiceItem } from '../../../data/calculatorTypes';
+import { NumberField } from './NumberField';
 import { DEFAULT_WALL_HEIGHT_METERS, MAX_DIMENSION_METERS, MAX_LINEAR_METERS, MAX_WALL_HEIGHT_METERS } from './limits';
 
 interface RoomCardProps {
   room: RoomInput;
   canRemove: boolean;
-  onChange: (field: keyof RoomInput, value: string | number) => void;
+  onChange: (field: keyof RoomInput, value: string | number | undefined) => void;
   onRemove: () => void;
   onAddService: () => void;
   onRemoveService: (serviceIndex: number) => void;
@@ -16,6 +17,9 @@ export function RoomCard({ room, canRemove, onChange, onRemove, onAddService, on
   const hasWallCoating = room.services.some((s) => s.type === 'REVESTIMENTO_GESSO_LISO');
   // Mesmo padrão do motor de orçamento quando a altura não foi informada
   const wallHeight = room.wallHeightMeters || DEFAULT_WALL_HEIGHT_METERS;
+
+  // Serviço linear sem metragem informada usa o perímetro (regra do motor)
+  const perimeter = 2 * (room.lengthMeters + room.widthMeters);
 
   return (
     <section
@@ -53,16 +57,13 @@ export function RoomCard({ room, canRemove, onChange, onRemove, onAddService, on
           <label htmlFor={`room-length-${room.id}`} className="block text-[11px] font-bold text-neutral-700 uppercase">
             Comprimento (m)
           </label>
-          <input
+          <NumberField
             id={`room-length-${room.id}`}
-            type="number"
             min="0"
             max={MAX_DIMENSION_METERS}
             step="0.1"
             value={room.lengthMeters}
-            onChange={(e) =>
-              onChange("lengthMeters", Number(e.target.value))
-            }
+            onValueChange={(value) => onChange("lengthMeters", value)}
             className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 text-sm font-semibold text-neutral-900"
           />
         </div>
@@ -70,16 +71,13 @@ export function RoomCard({ room, canRemove, onChange, onRemove, onAddService, on
           <label htmlFor={`room-width-${room.id}`} className="block text-[11px] font-bold text-neutral-700 uppercase">
             Largura (m)
           </label>
-          <input
+          <NumberField
             id={`room-width-${room.id}`}
-            type="number"
             min="0"
             max={MAX_DIMENSION_METERS}
             step="0.1"
             value={room.widthMeters}
-            onChange={(e) =>
-              onChange("widthMeters", Number(e.target.value))
-            }
+            onValueChange={(value) => onChange("widthMeters", value)}
             className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 text-sm font-semibold text-neutral-900"
           />
         </div>
@@ -97,14 +95,13 @@ export function RoomCard({ room, canRemove, onChange, onRemove, onAddService, on
               <label htmlFor={`room-wall-height-${room.id}`} className="block text-[11px] font-bold text-neutral-700 uppercase">
                 Altura da Parede (m)
               </label>
-              <input
+              <NumberField
                 id={`room-wall-height-${room.id}`}
-                type="number"
                 min="0"
                 max={MAX_WALL_HEIGHT_METERS}
                 step="0.05"
                 value={wallHeight}
-                onChange={(e) => onChange("wallHeightMeters", Number(e.target.value))}
+                onValueChange={(value) => onChange("wallHeightMeters", value)}
                 className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 text-sm font-semibold text-neutral-900"
               />
             </div>
@@ -113,7 +110,7 @@ export function RoomCard({ room, canRemove, onChange, onRemove, onAddService, on
                 Área de Parede (revestimento)
               </span>
               <span className="text-sm font-black text-brand-charcoal-dark">
-                {(2 * (room.lengthMeters + room.widthMeters) * wallHeight).toFixed(2)} m²
+                {(perimeter * wallHeight).toFixed(2)} m²
               </span>
             </div>
           </>
@@ -172,18 +169,20 @@ export function RoomCard({ room, canRemove, onChange, onRemove, onAddService, on
                 <label htmlFor={`service-linear-${room.id}-${srvIdx}`} className="sr-only">
                   Metros Lineares
                 </label>
-                <input
+                <NumberField
                   id={`service-linear-${room.id}-${srvIdx}`}
-                  type="number"
                   min="0"
                   max={MAX_LINEAR_METERS}
                   placeholder="Metros lineares"
-                  value={srv.customLinearMeters || ""}
-                  onChange={(e) =>
-                    onServiceChange(srvIdx, "customLinearMeters", Number(e.target.value))
-                  }
+                  value={srv.customLinearMeters}
+                  onValueChange={(value) => onServiceChange(srvIdx, "customLinearMeters", value)}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-xs font-semibold text-neutral-900 bg-white"
                 />
+                <span className="block mt-1 text-[10px] text-neutral-600">
+                  {srv.customLinearMeters
+                    ? "metros lineares"
+                    : `Vazio: usa o perímetro (${perimeter.toFixed(2)} m)`}
+                </span>
               </div>
             )}
 

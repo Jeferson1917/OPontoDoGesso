@@ -96,11 +96,12 @@ Todas as páginas e Server Actions do painel verificam a sessão (`src/lib/auth.
 
 ### Regras de negócio
 
-- **Cálculo do orçamento** ([`quoteEngine.ts`](src/app/utils/quoteEngine.ts)): materiais e mão de obra por serviço; preço sugerido = (materiais + mão de obra) × margem, respeitando o preço mínimo. Revestimento de parede usa perímetro × altura da parede.
+- **Cálculo do orçamento** ([`quoteEngine.ts`](src/app/utils/quoteEngine.ts)): materiais e mão de obra por serviço; preço sugerido = (materiais + mão de obra) × margem, respeitando o preço mínimo. Revestimento de parede usa perímetro × altura da parede. Sacos, quilos e peças são arredondados para cima pelo **total da obra**, não por cômodo. Serviço linear sem metragem informada usa o perímetro.
+- **Valor negociado**: se o orçamento mudar depois da negociação, a tela pede para confirmar o valor antes de salvar ou gerar o PDF.
 - **Baixa de estoque**: ao aprovar uma obra (APROVADO, EM_EXECUCAO ou CONCLUIDO), o estoque desconta **exatamente as quantidades do orçamento/PDF** e grava o que saiu em `stockMovement`. Se faltar material, a aprovação é recusada e a tela mostra o que falta. Ao cancelar ou voltar a pendente, devolve exatamente o que saiu.
 - **Venda no balcão**: só conclui se houver saldo; vendas simultâneas não deixam o estoque negativo.
 - **Carga de caminhão**: frete e descarga são rateados entre gesso e placas pelo valor das notas; o custo médio de cada item é atualizado por média ponderada.
-- **Tabela de preços**: fica no banco (igual em todos os dispositivos). A tela mostra ao lado de cada insumo o custo médio real do estoque, com opção de usá-lo.
+- **Tabela de preços**: fica no banco (igual em todos os dispositivos). Se ela não carregar, a edição, o salvamento do orçamento e o PDF ficam bloqueados. A tela mostra ao lado de cada insumo o custo médio real do estoque, com opção de usá-lo.
 - **Status das obras**: Concluído só pode ser reaberto (volta para Em Obra, sem mexer no estoque); Em Obra não volta para Pendente. Regras em [`quoteStatus.ts`](src/app/data/quoteStatus.ts).
 - **Pagamentos**: cada obra registra sinal/parcelas (valor, forma, data); não aceita valor acima do que falta nem obra cancelada. Orçamento com pagamento não pode ser excluído.
 - **Correções de estoque**: excluir uma venda devolve o material; excluir uma carga retira a quantidade e desfaz o efeito no custo médio (recusado se parte já saiu); o ajuste de inventário fixa o saldo contado e guarda o histórico (`stock_adjustments`).

@@ -29,6 +29,7 @@ describe('createQuoteSchema', () => {
   it.each([
     ['nome vazio', { clientName: '   ' }, 'clientName'],
     ['preço negativo', { finalAgreedPrice: -1 }, 'finalAgreedPrice'],
+    ['preço zero', { finalAgreedPrice: 0 }, 'finalAgreedPrice'],
     ['sem cômodos', { roomsData: [] }, 'roomsData'],
     ['serviço inventado', { roomsData: [{ ...rooms[0], services: [{ type: 'PISCINA' }] }] }, 'roomsData.0.services.0.type'],
   ])('recusa %s', (_, patch, field) => {

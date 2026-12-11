@@ -1,14 +1,22 @@
 // src/app/utils/pricingClient.ts
 import { getPricingConfigAction, savePricingConfigAction } from '../actions/pricingActions';
-import { defaultPricingConfig, sanitizePricingConfig, type PricingConfig } from '../data/pricingConfig';
+import { sanitizePricingConfig, type PricingConfig } from '../data/pricingConfig';
 
 const LEGACY_STORAGE_KEY = 'opontodogesso_pricing_config';
 
 // Carrega os preços do banco. Na primeira vez, se o banco ainda não tem nada e este
 // navegador tem a tabela antiga do localStorage, ela é migrada para o banco e apagada daqui.
-export async function loadPricingConfig(): Promise<{ config: PricingConfig; error?: string }> {
-  const res = await getPricingConfigAction();
-  if (!res.success) return { config: defaultPricingConfig, error: res.error };
+// Em caso de falha devolve só o erro, nunca os preços padrão: quem chama não pode confundi-los com
+// a tabela real (a tela de preços gravaria os padrões por cima dela).
+export async function loadPricingConfig(): Promise<{ ok: true; config: PricingConfig } | { ok: false; error: string }> {
+  let res: Awaited<ReturnType<typeof getPricingConfigAction>>;
+  try {
+    res = await getPricingConfigAction();
+  } catch (err) {
+    console.error('Erro ao carregar tabela de preços:', err);
+    return { ok: false, error: 'Sem conexão com o servidor. Não foi possível carregar a tabela de preços.' };
+  }
+  if (!res.success) return { ok: false, error: res.error };
 
   let legacy: string | null = null;
   try {
@@ -22,7 +30,7 @@ export async function loadPricingConfig(): Promise<{ config: PricingConfig; erro
       const saved = await savePricingConfigAction(sanitizePricingConfig(JSON.parse(legacy)));
       if (saved.success) {
         localStorage.removeItem(LEGACY_STORAGE_KEY);
-        return { config: saved.config };
+        return { ok: true, config: saved.config };
       }
     } catch (err) {
       console.error('Erro ao migrar preços do navegador:', err);
@@ -32,5 +40,5 @@ export async function loadPricingConfig(): Promise<{ config: PricingConfig; erro
     localStorage.removeItem(LEGACY_STORAGE_KEY);
   }
 
-  return { config: res.config };
+  return { ok: true, config: res.config };
 }
