@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RoomInput, RoomServiceItem } from "../../data/calculatorTypes";
 import { defaultPricingConfig } from "../../data/pricingConfig";
@@ -9,8 +9,9 @@ import { logoutAdmin } from "../../actions/authActions";
 import { generateQuotePDF } from "../../utils/pdfGenerator";
 import { saveQuoteAction } from "../../actions/quoteActions";
 import { loadPricingConfig } from "../../utils/pricingClient";
+import { hasValidPrice, isOutdated, type Negotiation } from "../../utils/negotiation";
 import { toast } from "sonner";
-import { LogOut, Settings, Package, Plus, Calculator } from "lucide-react";
+import { LogOut, Settings, Package, Plus, Calculator, AlertTriangle } from "lucide-react";
 import { RoomCard } from "./_components/RoomCard";
 import { QuoteSummary } from "./_components/QuoteSummary";
 import { MAX_DIMENSION_METERS, MAX_LINEAR_METERS, MAX_WALL_HEIGHT_METERS } from "./_components/limits";
@@ -43,15 +44,26 @@ export default function AdminBudgetPage() {
   const [clientName, setClientName] = useState("");
   const [clientPhone, setClientPhone] = useState("");
   const [pricingConfig, setPricingConfig] = useState(defaultPricingConfig);
-  const [customFinalPrice, setCustomFinalPrice] = useState<number | null>(null);
-  const [isCustomPriceActive, setIsCustomPriceActive] = useState(false);
+  // Sem a tabela real o cálculo usa preços de exemplo: não dá para salvar nem gerar PDF
+  const [pricesStatus, setPricesStatus] = useState<"carregando" | "ok" | "erro">("carregando");
+  const [negotiation, setNegotiation] = useState<Negotiation | null>(null);
+
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false); // bloqueia o segundo clique antes do React redesenhar o botão
+  const [savedContent, setSavedContent] = useState<string | null>(null);
+
+  const fetchPrices = useCallback(
+    () =>
+      loadPricingConfig().then((res) => {
+        if (res.ok) setPricingConfig(res.config);
+        setPricesStatus(res.ok ? "ok" : "erro");
+      }),
+    [],
+  );
 
   useEffect(() => {
-    loadPricingConfig().then(({ config, error }) => {
-      setPricingConfig(config);
-      if (error) toast.error(`${error} Usando os preços padrão.`);
-    });
-  }, []);
+    fetchPrices();
+  }, [fetchPrices]);
 
   const handleAddRoom = () => {
     const newRoom: RoomInput = {
@@ -71,7 +83,7 @@ export default function AdminBudgetPage() {
   const handleRoomChange = (
     id: string,
     field: keyof RoomInput,
-    value: string | number,
+    value: string | number | undefined,
   ) => {
     setRooms(
       rooms.map((room) => {
@@ -79,13 +91,14 @@ export default function AdminBudgetPage() {
         if (field === "lengthMeters" || field === "widthMeters") {
           return {
             ...room,
-            [field]: clampMetricValue(Number(value), MAX_DIMENSION_METERS, 0),
+            [field]: clampMetricValue(Number(value ?? 0), MAX_DIMENSION_METERS, 0),
           };
         }
         if (field === "wallHeightMeters") {
+          // Vazio ou zero: volta para a altura padrão
           return {
             ...room,
-            wallHeightMeters: clampMetricValue(Number(value), MAX_WALL_HEIGHT_METERS, 0),
+            wallHeightMeters: clampMetricValue(Number(value ?? 0), MAX_WALL_HEIGHT_METERS, 0) || undefined,
           };
         }
         return { ...room, [field]: value };
@@ -138,7 +151,8 @@ export default function AdminBudgetPage() {
             if (idx !== serviceIndex) return srv;
             const nextValue =
               field === "customLinearMeters"
-                ? clampMetricValue(Number(value), MAX_LINEAR_METERS, 0)
+                ? // Vazio ou zero: usa o perímetro, nunca cobra zero metro
+                  clampMetricValue(Number(value ?? 0), MAX_LINEAR_METERS, 0) || undefined
                 : value;
             return { ...srv, [field]: nextValue };
           });
@@ -151,54 +165,98 @@ export default function AdminBudgetPage() {
 
   const quoteResult = generateProjectQuote(rooms, pricingConfig);
 
-  const effectivePrice =
-    isCustomPriceActive && customFinalPrice !== null
-      ? customFinalPrice
-      : quoteResult.suggestedFinalPrice;
+  const { suggestedFinalPrice } = quoteResult;
 
-  const discountValue = quoteResult.suggestedFinalPrice - effectivePrice;
+  const effectivePrice =
+    negotiation && hasValidPrice(negotiation) ? negotiation.price : suggestedFinalPrice;
+
+  const discountValue = suggestedFinalPrice - effectivePrice;
 
   const handleToggleCustomPrice = (active: boolean) => {
-    setIsCustomPriceActive(active);
     // Ao ligar o ajuste, parte do preço sugerido atual
-    if (active) setCustomFinalPrice(quoteResult.suggestedFinalPrice);
+    setNegotiation(active ? { price: suggestedFinalPrice, basedOn: suggestedFinalPrice } : null);
+  };
+
+  // Todo valor informado ou confirmado passa a valer sobre a sugestão que está na tela
+  const handleCustomPriceChange = (price: number | undefined) =>
+    setNegotiation({ price: price ?? null, basedOn: suggestedFinalPrice });
+
+  // Motivo que impede fechar a proposta (salvar ou gerar PDF), ou null se está tudo certo
+  const blockReason = (): string | null => {
+    if (pricesStatus !== "ok") return "A tabela de preços ainda não foi carregada.";
+    if (negotiation && !hasValidPrice(negotiation)) return "Informe o valor negociado ou desmarque o ajuste.";
+    if (negotiation && isOutdated(negotiation, suggestedFinalPrice))
+      return "O orçamento mudou depois da negociação. Confirme o valor final antes de continuar.";
+    return null;
   };
 
   const handleDownloadPdf = () => {
+    const reason = blockReason();
+    if (reason) {
+      toast.error(reason);
+      return;
+    }
     generateQuotePDF({
       clientName,
       clientPhone,
       rooms,
       quote: {
         totalAreaM2: quoteResult.totalAreaM2,
-        suggestedFinalPrice: quoteResult.suggestedFinalPrice,
+        suggestedFinalPrice,
         finalAgreedPrice: effectivePrice,
       },
     });
   };
 
+  const quoteToSave = {
+    clientName,
+    clientPhone,
+    totalAreaM2: quoteResult.totalAreaM2,
+    suggestedFinalPrice,
+    finalAgreedPrice: effectivePrice,
+    discountApplied: discountValue > 0 ? discountValue : 0,
+    roomsData: rooms,
+    materialsSnapshot: quoteResult.rooms,
+  };
+  const currentContent = JSON.stringify(quoteToSave);
+
+  const saveState = isSaving
+    ? "salvando"
+    : savedContent === null
+      ? "novo"
+      : savedContent === currentContent
+        ? "salvo"
+        : "alterado";
+
   const handleSaveQuoteToDb = async () => {
+    if (savingRef.current || saveState === "salvo") return;
     if (!clientName.trim()) {
       toast.error("Informe o nome do cliente antes de salvar.");
       return;
     }
+    const reason = blockReason();
+    if (reason) {
+      toast.error(reason);
+      return;
+    }
 
+    savingRef.current = true;
+    setIsSaving(true);
     const toastId = toast.loading("Salvando proposta negociada...");
-    const result = await saveQuoteAction({
-      clientName,
-      clientPhone,
-      totalAreaM2: quoteResult.totalAreaM2,
-      suggestedFinalPrice: quoteResult.suggestedFinalPrice,
-      finalAgreedPrice: effectivePrice,
-      discountApplied: discountValue > 0 ? discountValue : 0,
-      roomsData: rooms,
-      materialsSnapshot: quoteResult.rooms,
-    });
-
-    if (result.success) {
-      toast.success("Orçamento salvo no banco com sucesso!", { id: toastId });
-    } else {
-      toast.error(result.error || "Erro ao salvar.", { id: toastId });
+    try {
+      const result = await saveQuoteAction(quoteToSave);
+      if (result.success) {
+        setSavedContent(currentContent);
+        toast.success("Orçamento salvo no banco com sucesso!", { id: toastId });
+      } else {
+        toast.error(result.error || "Erro ao salvar.", { id: toastId });
+      }
+    } catch {
+      // A resposta se perdeu: o orçamento pode ter sido gravado mesmo assim
+      toast.error("A conexão falhou. Confira no histórico se o orçamento foi salvo antes de tentar de novo.", { id: toastId });
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -243,6 +301,25 @@ export default function AdminBudgetPage() {
             </button>
           </div>
         </header>
+
+        {pricesStatus === "erro" && (
+          <div role="alert" className="flex flex-col sm:flex-row sm:items-center gap-3 bg-rose-50 border border-rose-300 text-rose-900 p-4 rounded-2xl text-sm">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-rose-600" />
+            <p className="flex-1">
+              <strong>Não foi possível carregar a sua tabela de preços.</strong> Os valores abaixo são de exemplo; salvar e gerar PDF ficam bloqueados até ela carregar.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setPricesStatus("carregando");
+                fetchPrices();
+              }}
+              className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        )}
 
         {/* Dados do Cliente */}
         <section className="bg-white p-6 rounded-2xl shadow-sm border border-neutral-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -312,10 +389,11 @@ export default function AdminBudgetPage() {
             <QuoteSummary
               quoteResult={quoteResult}
               effectivePrice={effectivePrice}
-              isCustomPriceActive={isCustomPriceActive}
-              customFinalPrice={customFinalPrice}
+              negotiation={negotiation}
+              saveState={saveState}
+              pricesReady={pricesStatus === "ok"}
               onToggleCustomPrice={handleToggleCustomPrice}
-              onCustomPriceChange={setCustomFinalPrice}
+              onCustomPriceChange={handleCustomPriceChange}
               onSave={handleSaveQuoteToDb}
               onDownloadPdf={handleDownloadPdf}
             />

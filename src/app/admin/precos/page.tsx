@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { defaultPricingConfig } from '../../data/pricingConfig';
@@ -22,19 +22,31 @@ type MaterialKey = keyof typeof defaultPricingConfig.materialCosts;
 export default function AdminPricingPage() {
   const [config, setConfig] = useState(defaultPricingConfig);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [stockCosts, setStockCosts] = useState<Partial<Record<MaterialKey, number>>>({});
 
   // Carrega a tabela de preços do banco (compartilhada entre todos os dispositivos)
+  // Em caso de falha a tela não abre para edição: salvar gravaria os preços padrão por cima dos reais
+  const fetchPrices = useCallback(
+    () =>
+      loadPricingConfig().then((res) => {
+        if (!res.ok) {
+          setLoadError(res.error);
+          return;
+        }
+        setConfig(res.config);
+        setLoadError(null);
+        setIsLoaded(true);
+      }),
+    []
+  );
+
   useEffect(() => {
-    loadPricingConfig().then(({ config: loaded, error }) => {
-      setConfig(loaded);
-      setIsLoaded(true);
-      if (error) toast.error(error);
-    });
+    fetchPrices();
     getStockCostsAction().then((res) => {
       if (res.success) setStockCosts(res.stockCosts);
-    });
-  }, []);
+    }).catch(() => {}); // só sugestões: sem elas a tabela continua editável
+  }, [fetchPrices]);
 
   const applyAllStockCosts = () => {
     setConfig((prev) => ({ ...prev, materialCosts: { ...prev.materialCosts, ...stockCosts } }));
@@ -86,7 +98,25 @@ export default function AdminPricingPage() {
     }
   };
 
-  if (!isLoaded) return null;
+  if (!isLoaded) {
+    if (!loadError) return null;
+    return (
+      <div className="min-h-screen bg-[#f8f9fa] text-neutral-900 p-4 sm:p-8 flex items-center justify-center">
+        <div role="alert" className="max-w-md bg-white rounded-3xl p-8 border border-neutral-200/80 shadow-sm space-y-4 text-center">
+          <h1 className="text-lg font-black text-brand-charcoal-dark">Não foi possível abrir a tabela de preços</h1>
+          <p className="text-sm text-neutral-600">{loadError} Seus preços salvos não foram alterados.</p>
+          <div className="flex justify-center gap-3">
+            <Link href="/admin" className="px-4 py-2.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 text-neutral-700 text-xs font-bold border border-neutral-200">
+              Voltar ao Dashboard
+            </Link>
+            <button type="button" onClick={fetchPrices} className="px-4 py-2.5 rounded-xl bg-brand-red hover:bg-brand-red-dark text-white text-xs font-bold">
+              Tentar novamente
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f8f9fa] text-neutral-900 p-4 sm:p-8">

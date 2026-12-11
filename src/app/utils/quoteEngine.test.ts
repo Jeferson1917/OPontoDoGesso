@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calculateRoomQuote, generateProjectQuote } from './quoteEngine';
+import { sumStockQuantities } from './stockConsumption';
 import type { RoomInput } from '../data/calculatorTypes';
 import { defaultPricingConfig } from '../data/pricingConfig';
 
@@ -85,5 +86,25 @@ describe('generateProjectQuote', () => {
     const q = generateProjectQuote([room(), room({ id: '2', lengthMeters: 3, widthMeters: 3 })]);
     expect(q.rooms).toHaveLength(2);
     expect(q.totalAreaM2).toBe(29);
+  });
+
+  it('arredonda os materiais pelo total da obra, não por cômodo', () => {
+    const banheiros = Array.from({ length: 6 }, (_, i) => room({ id: String(i), lengthMeters: 2, widthMeters: 1.5 }));
+    const separado = generateProjectQuote(banheiros);
+    const junto = generateProjectQuote([room({ lengthMeters: 6, widthMeters: 3 })]);
+    expect(separado.totalMaterialCost).toBe(junto.totalMaterialCost);
+    expect(separado.suggestedFinalPrice).toBe(1455.98); // 55 placas; arredondando por cômodo dava 1777,95
+    expect(sumStockQuantities(separado.rooms)).toEqual(sumStockQuantities(junto.rooms));
+  });
+
+  it('a soma dos materiais dos cômodos é o total arredondado, sempre em unidades inteiras', () => {
+    const q = generateProjectQuote(Array.from({ length: 8 }, (_, i) => room({ id: String(i), lengthMeters: 3, widthMeters: 3 })));
+    expect(q.rooms.flatMap((r) => r.materials).every((m) => Number.isInteger(m.quantity) && m.quantity > 0)).toBe(true);
+    // 72 m²: 220 placas, 11 sacos, 9 kg de arame, 8 kg de sisal e 22 kg de cola
+    expect(sumStockQuantities(q.rooms)).toEqual({ placaGesso60x60: 220, gessoPoKg: 220, arameGalvanizadoKg: 9, sisalKg: 8, gessoColaKg: 22 });
+  });
+
+  it('cômodo sem medida não consome material', () => {
+    expect(generateProjectQuote([room({ lengthMeters: 0 })]).rooms[0].materials).toEqual([]);
   });
 });

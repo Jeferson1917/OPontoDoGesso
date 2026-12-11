@@ -65,7 +65,8 @@ export const createQuoteSchema = z.object({
   clientPhone: optionalText(20),
   totalAreaM2: quantity,
   suggestedFinalPrice: money,
-  finalAgreedPrice: money,
+  // Zero seria lido como "sem negociação" e o PDF mostraria o preço cheio
+  finalAgreedPrice: money.positive('O valor da proposta deve ser maior que zero.'),
   discountApplied: money,
   roomsData: z.array(roomInputSchema).min(1, 'Adicione pelo menos um ambiente.').max(50),
   materialsSnapshot: z.array(roomResultSchema).max(50),

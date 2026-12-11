@@ -1,22 +1,35 @@
 import { AlertTriangle, BookmarkCheck, Download } from 'lucide-react';
 import type { ProjectQuote } from '../../../data/calculatorTypes';
+import { hasValidPrice, isOutdated, priceWithSameDiscount, type Negotiation } from '../../../utils/negotiation';
+import { NumberField } from './NumberField';
 
 interface QuoteSummaryProps {
   quoteResult: ProjectQuote;
   effectivePrice: number;
-  isCustomPriceActive: boolean;
-  customFinalPrice: number | null;
+  negotiation: Negotiation | null; // null: sem negociação, vale o preço sugerido
+  saveState: 'novo' | 'salvando' | 'salvo' | 'alterado';
+  pricesReady: boolean;
   onToggleCustomPrice: (active: boolean) => void;
-  onCustomPriceChange: (value: number) => void;
+  onCustomPriceChange: (value: number | undefined) => void;
   onSave: () => void;
   onDownloadPdf: () => void;
 }
 
+const brl = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+const SAVE_LABELS: Record<QuoteSummaryProps['saveState'], string> = {
+  novo: 'Salvar Orçamento no Sistema',
+  salvando: 'Salvando...',
+  salvo: 'Orçamento Salvo',
+  alterado: 'Salvar como Novo Orçamento',
+};
+
 export function QuoteSummary({
   quoteResult,
   effectivePrice,
-  isCustomPriceActive,
-  customFinalPrice,
+  negotiation,
+  saveState,
+  pricesReady,
   onToggleCustomPrice,
   onCustomPriceChange,
   onSave,
@@ -26,6 +39,9 @@ export function QuoteSummary({
   const discountValue = quoteResult.suggestedFinalPrice - effectivePrice;
   const isBelowCost = effectivePrice < baseCostIrreducible;
   const estimatedProfitMargin = effectivePrice - baseCostIrreducible;
+
+  const outdated = negotiation !== null && isOutdated(negotiation, quoteResult.suggestedFinalPrice);
+  const sameDiscountPrice = negotiation ? priceWithSameDiscount(negotiation, quoteResult.suggestedFinalPrice) : 0;
 
   return (
     <section className="bg-white p-6 rounded-2xl shadow-sm border border-neutral-200/80 space-y-6">
@@ -90,20 +106,20 @@ export function QuoteSummary({
               <input
                 id="toggle-custom-price"
                 type="checkbox"
-                checked={isCustomPriceActive}
+                checked={negotiation !== null}
                 onChange={(e) => onToggleCustomPrice(e.target.checked)}
                 className="w-4 h-4 rounded text-brand-red focus:ring-brand-red"
               />
               Ajustar Valor Negociado
             </label>
-            {isCustomPriceActive && (
+            {negotiation && (
               <span className="text-[10px] uppercase font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
                 Manual
               </span>
             )}
           </div>
 
-          {isCustomPriceActive && (
+          {negotiation && (
             <div className="space-y-2 pt-1">
               <div className="relative">
                 <label htmlFor="custom-final-price-input" className="sr-only">
@@ -112,16 +128,44 @@ export function QuoteSummary({
                 <span className="absolute left-3 top-2.5 text-xs font-bold text-neutral-500">
                   R$
                 </span>
-                <input
+                <NumberField
                   id="custom-final-price-input"
-                  type="number"
+                  min="0"
                   step="10"
-                  value={customFinalPrice ?? ""}
-                  onChange={(e) => onCustomPriceChange(Number(e.target.value))}
+                  value={negotiation.price}
+                  onValueChange={onCustomPriceChange}
                   className="w-full pl-9 pr-3 py-2 text-sm font-bold rounded-xl border border-neutral-300 focus:outline-none focus:border-brand-red bg-white text-neutral-900"
                 />
               </div>
 
+              {!hasValidPrice(negotiation) && (
+                <p className="text-[11px] text-rose-700 font-bold">
+                  Informe um valor maior que zero ou desmarque o ajuste.
+                </p>
+              )}
+              {outdated && (
+                <div role="alert" className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2 text-[11px] text-amber-900">
+                  <p>
+                    <strong>O orçamento mudou depois da negociação.</strong> A sugestão era {brl(negotiation.basedOn)} e agora é {brl(quoteResult.suggestedFinalPrice)}. Escolha o valor para continuar:
+                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onCustomPriceChange(sameDiscountPrice)}
+                      className="px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold"
+                    >
+                      Manter a proporção: {brl(sameDiscountPrice)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCustomPriceChange(effectivePrice)}
+                      className="px-3 py-2 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 font-bold"
+                    >
+                      Manter o valor: {brl(effectivePrice)}
+                    </button>
+                  </div>
+                </div>
+              )}
               {discountValue > 0 && (
                 <p className="text-[11px] text-emerald-800 font-bold">
                   Desconto concedido: R$ {discountValue.toFixed(2)} (-
@@ -186,15 +230,22 @@ export function QuoteSummary({
         <button
           type="button"
           onClick={onSave}
-          className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 rounded-xl transition-all shadow-sm text-xs flex items-center justify-center gap-2"
+          disabled={!pricesReady || saveState === 'salvando' || saveState === 'salvo'}
+          className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl transition-all shadow-sm text-xs flex items-center justify-center gap-2"
         >
-          <BookmarkCheck className="w-4 h-4" /> Salvar Orçamento no Sistema
+          <BookmarkCheck className="w-4 h-4" /> {SAVE_LABELS[saveState]}
         </button>
+        {saveState === 'alterado' && (
+          <p className="text-[11px] text-neutral-600">
+            Você mudou algo depois de salvar. O orçamento anterior continua no histórico; se este for uma correção, exclua o antigo lá.
+          </p>
+        )}
 
         <button
           type="button"
           onClick={onDownloadPdf}
-          className="w-full bg-neutral-100 hover:bg-neutral-200 text-brand-charcoal-dark font-bold py-3 rounded-xl transition-all border border-neutral-200 text-xs flex items-center justify-center gap-2"
+          disabled={!pricesReady}
+          className="w-full bg-neutral-100 hover:bg-neutral-200 disabled:opacity-60 disabled:cursor-not-allowed text-brand-charcoal-dark font-bold py-3 rounded-xl transition-all border border-neutral-200 text-xs flex items-center justify-center gap-2"
         >
           <Download className="w-4 h-4 text-brand-red" /> Baixar PDF com Valor Acordado
         </button>
